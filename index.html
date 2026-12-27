@@ -64,7 +64,10 @@ fieldset input:focus-visible + span { outline: 3px solid var(--white); }
 i.sky { background: #a9dcd3; } i.marigold { background: #ffb81c; } i.night { background: #14283f; }
 .key { display: flex; align-items: center; justify-content: space-between; }
 .key strong { font: 700 28px Bonum, serif; color: var(--accent); display: inline-block; min-width: 58px; }
-.deck p { text-align: center; font-size: 15px; }
+.try { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.try p { text-align: left; }
+.deck .try button { min-width: 92px; }
+.deck p { font-size: 15px; }
 
 #scoreNotes { flex: 1; min-height: 0; overflow-y: auto; padding: 0 12px 16px; }
 .bed { display: flex; justify-content: center; max-width: 620px; margin: 0 auto 6px; border-bottom: 6px solid var(--ground); }
@@ -95,18 +98,18 @@ i.sky { background: #a9dcd3; } i.marigold { background: #ffb81c; } i.night { bac
 
   <section id="range" hidden>
     <div class="say">
-      <h2>How low can you go?</h2>
+      <h2>Hum any easy note</h2>
       <p id="rangeStatus" aria-live="polite"></p>
     </div>
     <canvas id="perch" class="scene" aria-label="The bird sinks as you hum lower"></canvas>
     <div class="deck">
-      <button id="findRange" class="primary">Hum my lowest note</button>
+      <button id="findRange" class="primary">Hum any easy note</button>
       <div class="key">
         <button id="keyDown" aria-label="Key down one semitone">Lower</button>
         <span>Key <strong id="keyName"></strong></span>
         <button id="keyUp" aria-label="Key up one semitone">Higher</button>
       </div>
-      <p id="keyRange"></p>
+      <div class="try"><p id="keyRange"></p><button id="tryKey">Listen</button></div>
       <fieldset id="theme"><legend>Theme</legend>
         <label><input type="radio" name="theme" value="sky"><span><i class="sky"></i>Sky</span></label>
         <label><input type="radio" name="theme" value="marigold"><span><i class="marigold"></i>Marigold</span></label>
@@ -146,7 +149,10 @@ i.sky { background: #a9dcd3; } i.marigold { background: #ffb81c; } i.night { bac
       <p id="scoreTitle"></p>
     </div>
     <div id="scoreNotes"></div>
-    <div class="deck"><button id="again" class="primary">Fly again</button></div>
+    <div class="deck">
+      <button id="fixKey" class="primary"></button>
+      <button id="again" class="primary">Fly again</button>
+    </div>
   </section>
 
   <section id="history" hidden>
@@ -288,6 +294,9 @@ function steadyNote(frames, now) {
   return at(0.9) - at(0.1) < 2 ? median(pitches) : null;
 }
 
+// The home note for someone whose easy note is this pitch, kept within the limits above.
+const homeFor = midi => Math.min(HOME_MAX, Math.max(HOME_MIN, Math.round(midi)));
+
 // error is in semitones: negative = too low, null = not heard (under a fifth of the note was hummed).
 // A note's pitch is the median during it, skipping the tail of a neighbouring hum that strays into it.
 // joined = a repeated note with no gap or dip heard before it. It is still scored on pitch.
@@ -305,6 +314,19 @@ function scoreNotes(notes, frames) {
       !hums.some(h => h.start > prev.start + (prev.end - prev.start) / 4 && h.start < note.end - 0.06);
     return { ...note, error, joined, correct: heard && Math.abs(error) <= TOLERANCE };
   });
+}
+
+// If more than half the notes were over 7 semitones off in the same direction, the key is wrong, not the singer.
+// Returns null, or { tooHigh, by, home }: how many semitones off, and the home note that fits the voice.
+function keyProblem(results, home) {
+  for (const tooHigh of [true, false]) {
+    const off = results.map(r => r.error).filter(e => e !== null && (tooHigh ? e < -7 : e > 7));
+    if (off.length > results.length / 2) {
+      const error = median(off);
+      return { tooHigh, by: Math.round(Math.abs(error)), home: homeFor(home + error) };
+    }
+  }
+  return null;
 }
 </script>
 <script>
@@ -422,8 +444,13 @@ const load = (key, fallback) => {
   try { return JSON.parse(localStorage.getItem(key)) ?? fallback; } catch { return fallback; }
 };
 let home = load('home', 50);
+// Once only: scores from before the key was set by an easy note don't count.
+if (!localStorage.getItem('clearedOldScores')) {
+  localStorage.removeItem('attempts');
+  localStorage.setItem('clearedOldScores', 'true');
+}
 const saveHome = value => {
-  home = Math.min(HOME_MAX, Math.max(HOME_MIN, value));
+  home = homeFor(value);
   localStorage.setItem('home', JSON.stringify(home));
   showKey();
 };
@@ -548,6 +575,9 @@ function stopRun() {
 function setBusy(busy) {
   for (const id of ['listen', 'hum', 'which', 'bpm', 'findRange', 'keyUp', 'keyDown']) $(id).disabled = busy;
   $('stop').disabled = !busy;
+  $('tryKey').disabled = busy;
+  $('tryKey').textContent = 'Listen';
+  if (!busy) showKey();
   $('hint').textContent = busy || $('practise').hidden ? '' : 'Follow the bird';
   $('hint').className = '';
 }
@@ -610,13 +640,13 @@ async function findRange() {
   const tick = () => {
     frames.push(...mic.take().filter(f => f.t >= began));
     const frame = frames.at(-1) || { t: began, midi: null };
-    const low = steadyNote(frames, frame.t);
-    if (low !== null) {
+    const easy = steadyNote(frames, frame.t);
+    if (easy !== null) {
       stopRun();
-      const wanted = Math.round(low) + 2 - LOWEST;
-      saveHome(wanted);
-      $('rangeStatus').textContent = `Your lowest note is about ${noteName(Math.round(low))}. ` +
-        (home === wanted ? 'Key set. Go to Practise.' : 'That is outside what this app can follow, so I set the nearest key it can.');
+      saveHome(easy);
+      perchAt = home;
+      $('rangeStatus').textContent = (home === Math.round(easy) ? 'Key set.' : 'Key set as near to that as this app can go.') +
+        ' Tap Listen, and if it feels high or low, change it here.';
     } else if (ctx.currentTime - began > 20) {
       stopRun();
       showKey();
@@ -638,10 +668,15 @@ const chosen = () => {
   return { which, bpm, notes: buildNotes(which, home, bpm) };
 };
 
-async function start(humming) {
+// trying: line 1 from the Setup screen, to hear the current key
+async function start(humming, trying = false) {
   const mine = await startRun(humming);
   if (!mine) return;
-  Object.assign(mine, chosen(), { humming, frames: [] });
+  Object.assign(mine, trying ? { which: 0, bpm: 80, notes: buildNotes(0, home, 80) } : chosen(), { humming, frames: [] });
+  if (trying) {
+    $('tryKey').disabled = false;
+    $('tryKey').textContent = 'Stop';
+  }
   const beat = 60 / mine.bpm;
   const begin = ctx.currentTime + 0.15;
   mine.zero = begin + (humming ? COUNT_IN * beat : 0);   // audio-clock time of the first note
@@ -658,7 +693,8 @@ async function start(humming) {
       for (const f of mic.take()) if (f.t >= zero) mine.frames.push({ ...f, t: f.t - zero });
       showHint(mine, now, beat);
     }
-    draw(mine.notes, now, mine.frames, !humming);
+    if (trying) perchAt = noteAt(mine.notes, now)?.midi ?? perchAt;
+    else draw(mine.notes, now, mine.frames, !humming);
     if (now > mine.notes.at(-1).end + 0.4) return finish(mine);
     mine.raf = requestAnimationFrame(tick);
   };
@@ -689,6 +725,8 @@ function finish(mine) {
   stopRun();
   if (!mine.humming) return preview();
   const results = scoreNotes(mine.notes, mine.frames);
+  const problem = keyProblem(results, home);
+  if (problem) return showKeyProblem(problem);
   if (mine.which === 'all') {
     const attempts = load('attempts', []);
     attempts.push({ date: new Date().toISOString(), score: results.filter(r => r.correct).length, bpm: mine.bpm });
@@ -771,7 +809,23 @@ const sticker = (height, paint) => {
 };
 const el = (tag, text, cls = '') => Object.assign(document.createElement(tag), { textContent: text, className: cls });
 
+function showKeyProblem({ tooHigh, by, home: better }) {
+  $('scoreTotal').textContent = `This key is too ${tooHigh ? 'high' : 'low'} for you`;
+  $('scoreTitle').textContent = `You hummed about ${by} semitones ${tooHigh ? 'below' : 'above'} the tune, so this try doesn't count.` +
+    (better === home ? ` This is already the ${tooHigh ? 'lowest' : 'highest'} key this app can use.` : '');
+  $('scoreNotes').replaceChildren();
+  $('fixKey').textContent = `Set a ${tooHigh ? 'lower' : 'higher'} key`;
+  $('fixKey').hidden = better === home;
+  $('fixKey').onclick = () => { saveHome(better); show('practise'); };
+  $('again').textContent = 'Keep this key';
+  $('again').classList.toggle('primary', better === home);
+  show('score');
+}
+
 function showScore(results, which) {
+  $('fixKey').hidden = true;
+  $('again').textContent = 'Fly again';
+  $('again').classList.add('primary');
   const right = results.filter(r => r.correct).length;
   $('scoreTotal').textContent = `${right} of ${results.length} in bloom`;
   $('scoreTitle').textContent = `${which === 'all' ? 'Whole tune' : `Line ${which + 1}`}. A flower opens when you're within half a semitone.` +
@@ -854,6 +908,7 @@ function idle() {
 
 for (const b of document.querySelectorAll('nav button')) b.onclick = () => show(b.dataset.view);
 $('findRange').onclick = findRange;
+$('tryKey').onclick = () => run ? stopRun() : start(false, true);
 $('theme').onchange = e => { localStorage.setItem('theme', JSON.stringify(e.target.value)); dress(); };
 $('keyDown').onclick = () => saveHome(home - 1);
 $('keyUp').onclick = () => saveHome(home + 1);

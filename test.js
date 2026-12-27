@@ -4,8 +4,8 @@ const test = require('node:test');
 const assert = require('node:assert');
 const html = require('node:fs').readFileSync(__dirname + '/index.html', 'utf8');
 const core = html.match(/<script id="core">([\s\S]*?)<\/script>/)[1];
-const { hzToMidi, midiToHz, buildNotes, pitchTracker, splitHums, steadyNote, scoreNotes, HOP, WINDOW } =
-  new Function(core + 'return { hzToMidi, midiToHz, buildNotes, pitchTracker, splitHums, steadyNote, scoreNotes, HOP, WINDOW };')();
+const { hzToMidi, midiToHz, buildNotes, pitchTracker, splitHums, steadyNote, scoreNotes, homeFor, keyProblem, HOP, WINDOW } =
+  new Function(core + 'return { hzToMidi, midiToHz, buildNotes, pitchTracker, splitHums, steadyNote, scoreNotes, homeFor, keyProblem, HOP, WINDOW };')();
 
 const VOICE = [1, .5, .3, .15];   // fundamental plus quieter harmonics
 let seed = 1;
@@ -115,3 +115,40 @@ test('range: needs 2 steady seconds', () => {
   assert.equal(steadyNote(frames(3, t => 60 - 5 * t), 3), null);
   assert.equal(steadyNote(frames(3, t => t > 2 ? null : 45), 3), null);
 });
+
+test('key: a held easy note becomes the home note', () => {
+  for (const [hz, home] of [[110, 45], [130.81, 48], [134, 48], [220, 57], [350, 65]]) {
+    const frames = listen(synth(2.3, 48000, () => hz), 48000).filter(f => f.t > 0.04);
+    assert.equal(homeFor(steadyNote(frames, frames.at(-1).t)), home);
+  }
+});
+
+test('key: stays within the limits', () => {
+  assert.equal(homeFor(40), 44);
+  assert.equal(homeFor(72), 66);
+});
+
+for (const [name, home, shift, fixed] of [['too high', 60, -12, 48], ['too low', 48, 12, 60]]) {
+  test(`key: singing an octave off means the key is ${name}, and the fix scores 25 of 25`, () => {
+    const frames = perform(tune(home), { shift });
+    const problem = keyProblem(scoreNotes(tune(home), frames), home);
+    assert.deepEqual(problem, { tooHigh: shift < 0, by: 12, home: fixed });
+    const again = scoreNotes(tune(problem.home), frames);   // the same voice, in the new key
+    assert.equal(correct(again), 25);
+    assert.equal(keyProblem(again, problem.home), null);
+  });
+}
+
+test('key: only blamed when more than half the notes are over 7 off in one direction', () => {
+  const errors = (...groups) => groups.flatMap(([n, error]) => Array(n).fill({ error }));
+  assert.equal(keyProblem(errors([25, -2]), 50), null);
+  assert.equal(keyProblem(errors([25, -7]), 50), null);
+  assert.equal(keyProblem(errors([12, -8], [13, 0]), 50), null);
+  assert.equal(keyProblem(errors([3, -8], [3, 0]), 50), null);
+  assert.equal(keyProblem(errors([12, -8], [12, 8], [1, 0]), 50), null);
+  assert.equal(keyProblem(errors([25, null]), 50), null);
+  assert.equal(keyProblem(errors([13, -8], [12, null]), 60).home, 52);
+  assert.equal(keyProblem(errors([13, 8], [12, 0]), 50).tooHigh, false);
+});
+
+test('key: the fix stays within the limits', () => assert.equal(keyProblem(Array(6).fill({ error: -12 }), 50).home, 44));
