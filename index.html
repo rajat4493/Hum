@@ -1,0 +1,77 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<!-- connect-src 'none': the browser itself blocks the page from sending anything out. -->
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; connect-src 'none'; img-src data:">
+<title>Hum in tune</title>
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header>
+  <h1>Hum in tune</h1>
+  <nav>
+    <button data-view="range">1. Find my range</button>
+    <button data-view="practise">2. Practise</button>
+    <button data-view="history">History</button>
+  </nav>
+</header>
+<main>
+  <p id="message" role="alert" hidden></p>
+
+  <section id="range">
+    <h2>Find my range</h2>
+    <p>Hum the lowest note that still feels comfortable, and hold it for 2 seconds.</p>
+    <button id="findRange" class="primary">Start listening</button>
+    <p id="rangeStatus" class="status" aria-live="polite"></p>
+    <div class="row">
+      <span>Key</span>
+      <button id="keyDown" aria-label="Key down one semitone">− Lower</button>
+      <strong id="keyName"></strong>
+      <button id="keyUp" aria-label="Key up one semitone">+ Higher</button>
+    </div>
+    <p id="keyRange" class="quiet"></p>
+  </section>
+
+  <section id="practise" hidden>
+    <div class="row">
+      <label>Sing <select id="which">
+        <option value="0">Line 1: Happy birthday to you</option>
+        <option value="1">Line 2: Happy birthday to you</option>
+        <option value="2">Line 3: Happy birthday dear someone</option>
+        <option value="3">Line 4: Happy birthday to you</option>
+        <option value="all">Whole tune</option>
+      </select></label>
+      <label>Speed <select id="bpm">
+        <option value="80">Normal (80)</option>
+        <option value="60">Slower (60)</option>
+      </select></label>
+      <button id="listen">Listen</button>
+      <button id="hum" class="primary">Hum</button>
+      <button id="stop" disabled>Stop</button>
+    </div>
+    <div id="hint" aria-live="off"></div>
+    <canvas id="stage" aria-label="Target notes moving past a fixed line, with your pitch drawn on top"></canvas>
+    <p class="quiet">Keep your line inside the bars.
+      <b class="green">Green</b>: in tune. <b class="orange">Orange</b>: close. <b class="red">Red</b>: off.</p>
+  </section>
+
+  <section id="score" hidden>
+    <h2 id="scoreTitle"></h2>
+    <p id="scoreTotal"></p>
+    <div id="scoreNotes"></div>
+    <button id="again" class="primary">Back to practise</button>
+  </section>
+
+  <section id="history" hidden>
+    <h2>Whole-tune attempts</h2>
+    <div id="summary" class="row"></div>
+    <table id="attempts"></table>
+  </section>
+</main>
+<script src="core.js"></script>
+<script src="app.js"></script>
+</body>
+</html>
